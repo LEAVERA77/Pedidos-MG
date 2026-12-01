@@ -4,7 +4,7 @@ import {ExperimentalChannelBindingClient} from '../db/pgRequireChannelBindingExp
 const env=()=>({BAILEYS_STAGING_RUNTIME_DB_CONNECTION:'postgresql://runtime:secret@ep-ficticio.us-east-2.aws.neon.tech/testdb?sslmode=require&channel_binding=require',BAILEYS_STAGING_GATEWAY_DB_CONNECTION:'postgresql://gateway:secret@ep-ficticio.us-east-2.aws.neon.tech/testdb?sslmode=require&channel_binding=require',BAILEYS_STAGING_EXPECTED_HOST:'ep-ficticio.us-east-2.aws.neon.tech',BAILEYS_STAGING_EXPECTED_DB:'testdb',BAILEYS_STAGING_READONLY_CONFIRM:'SOLO_LECTURA_BASE_DE_PRUEBA'});
 const identity=user=>({role:user,session_role:user,database:'testdb',rolsuper:false,rolcreaterole:false,rolcreatedb:false,rolreplication:false,rolbypassrls:false,schema_create:false,database_create:false,dangerous_membership:false});
 const audit={current_role:'gateway',session_role:'gateway',missing_tables:0,dangerous_role:false,can_create:false,table_access:false,callable_definer:false};
-function fakePools({badAudit=false}={}){
+function fakePools({badAudit=false,allowAuth=false}={}){
  const pools=[];
  class Pool{
   constructor(opts){this.opts=opts;this.end=vi.fn(async()=>{});this.release=vi.fn();pools.push(this)}
@@ -14,7 +14,7 @@ function fakePools({badAudit=false}={}){
    if(q.includes('WITH reachable'))return {rows:[{...audit,table_access:badAudit}]};
    if(q==='COMMIT')return {command:'COMMIT'};return {rows:[]};
   }}}
-  async query(q){return q.includes('WITH reachable')?{rows:[{...audit,table_access:badAudit}]}:{rows:[{ok:true}]}}
+  async query(q){if(q.startsWith('SELECT 1 FROM public.baileys_tenant_auth')&&!allowAuth)throw Object.assign(Error('denegado'),{code:'42501'});return q.includes('WITH reachable')?{rows:[{...audit,table_access:badAudit}]}:{rows:[{ok:true}]}}
  }
  return {Pool,pools};
 }
@@ -38,11 +38,15 @@ describe('pools separados experimentales',()=>{
   await expect(create({...stagingSeparatedConfigs(env()),Pool})).rejects.toThrow('BAILEYS_POOLS_NO_VERIFICADOS');
   expect(pools).toHaveLength(1);expect(pools[0].end).toHaveBeenCalledOnce();
  });
+ it('falla si el gateway puede leer auth, aun cuando el diagnóstico haya pasado',async()=>{
+  const {Pool}=fakePools({allowAuth:true}),db=await create({...stagingSeparatedConfigs(env()),Pool});
+  try{await expect(db.assertGatewayAuthDenied()).rejects.toThrow('BAILEYS_GATEWAY_NEGATIVE_TEST_FALLIDO')}finally{await db.close()}
+ });
  it('conecta ambos pools con cliente PLUS y bloquea operaciones después de cerrar',async()=>{
   const {Pool,pools}=fakePools(),db=await create({...stagingSeparatedConfigs(env()),Pool});
   for(const p of pools)expect(p.opts).toMatchObject({Client:ExperimentalChannelBindingClient,enableChannelBinding:true,ssl:{rejectUnauthorized:true}});
   expect(await db.runtimeDb.query('SELECT 1')).toEqual({rows:[{ok:true}]});expect(await db.runtimeDb.transaction(async()=>42)).toBe(42);
-  expect((await db.inspectGateway()).passed).toBe(true);await db.close();
+  expect((await db.inspectGateway()).passed).toBe(true);expect(await db.assertGatewayAuthDenied()).toBe(true);await db.close();
   await expect(db.runtimeDb.query('SELECT 1')).rejects.toThrow('BAILEYS_POOLS_CERRADOS');
  });
 });

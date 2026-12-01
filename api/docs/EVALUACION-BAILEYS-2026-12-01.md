@@ -223,3 +223,28 @@ Revisión adicional local: el ensayo espera que ambos arranques se resuelvan ant
 que la limpieza aun si uno falla; prueba mock incluida. El fixture rechaza bases
 con nombres incorrectos o con objetos previos; PostgreSQL local 5/5 pruebas y
 unitarias enfocadas 12/12. No se habilitó ejecución remota.
+
+## Candidato de ensayo descartable para Neon (no ejecutado aún en Neon)
+
+Se preparó una nueva definición sintética específica, independiente de las
+migraciones marcadas solo-locales: incluye tablas mínimas y marcadores para
+funciones no ejercitadas. El candidato comprueba por API Neon proyecto, rama
+hija, endpoint directo y base, rechaza objetos públicos y otros esquemas,
+crea roles y fixture mediante una transacción, ejecuta sockets/bot simulados,
+comprueba que gateway no puede leer auth, libera leases y cierra conexiones.
+El rol runtime tiene permisos amplios sobre tablas de fixture: no son una política
+de mínimo privilegio de producción. Se verifica solo una denegación concreta y
+el preflight de gateway es parcial. En PostgreSQL local TLS/SCRAM-PLUS pasaron
+6/6 ensayos junto al fixture local, y la suite API 527 con 242 omitidas.
+La comprobación de identidad de Neon se simuló en local: NO se ha probado la API
+real ni el servidor Neon con este candidato. SCRAM-PLUS sigue experimental.
+
+La ejecución necesita conexión owner y una clave API Neon de proyecto en entorno
+privado; son sensibles y la clave puede tener privilegios de escritura aunque el
+código solo use GET. Las credenciales aleatorias de roles viajan como parámetros
+y podrían quedar expuestas en logs del servidor si se registra contenido o binds.
+Tras COMMIT quedan roles, tablas y datos ficticios en la rama; incluso un fallo o
+reinicio puede dejarlos. No se borra automáticamente: un operador debe verificar
+y eliminar rama y descendientes tras apagar Render y retirar/revocar credenciales.
+Se necesita revisión adicional y publicación exclusiva a staging; NO ejecutar en
+producción, no vincular cuenta real ni iniciar el servidor API heredado.

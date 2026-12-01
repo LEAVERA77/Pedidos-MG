@@ -3,7 +3,7 @@ import {runSimulatedStagingTrial as run} from '../staging/baileysStagingSimulate
 const env=()=>({BAILEYS_STAGING_SIMULATED_CONFIRM:'SOLO_BD_DESCARTABLE_SIN_WHATSAPP',BAILEYS_STAGING_READONLY_CONFIRM:'SOLO_LECTURA_BASE_DE_PRUEBA',BAILEYS_STAGING_EXPECTED_HOST:'ep-ficticio.us-east-2.aws.neon.tech',BAILEYS_STAGING_EXPECTED_DB:'baileys_staging_disposable',BAILEYS_STAGING_RUNTIME_DB_CONNECTION:'postgresql://runtime:secret@ep-ficticio.us-east-2.aws.neon.tech/baileys_staging_disposable?sslmode=require&channel_binding=require',BAILEYS_STAGING_GATEWAY_DB_CONNECTION:'postgresql://gateway:secret@ep-ficticio.us-east-2.aws.neon.tech/baileys_staging_disposable?sslmode=require&channel_binding=require'});
 function setup({badFixture=false,badReply=false,failStart=false,failStop=false}={}){
  const close=vi.fn(async()=>{}),stop=vi.fn(async(id)=>{if(failStop)throw Error('secret');sockets.get(id)?.ws.close()}),sockets=new Map();
- const createPools=vi.fn(async()=>({runtimeDb:{query:async()=>({rows:[{tenants:badFixture?1:2,ready:2}]})},close}));
+ const createPools=vi.fn(async()=>({runtimeDb:{query:async()=>({rows:[{tenants:badFixture?1:2,ready:2}]})},assertGatewayAuthDenied:async()=>true,close}));
  const createRuntime=vi.fn(o=>({async start(id){if(failStart)throw Error('secret');const s=await o.managerDependencies.makeSocket({tenantId:id,auth:{}});sockets.set(id,s);s.ev.on('messages.upsert',async()=>o.handleBot({},id,{senderDigits:'5493436980000',sendReply:async({bodyText})=>{await s.sendMessage('5493436980000@s.whatsapp.net',{text:badReply?'cruce':bodyText});return {ok:true}}}))},status(){return {status:'connected'}},stop}));
  return {createPools,createRuntime,close,stop,sockets};
 }

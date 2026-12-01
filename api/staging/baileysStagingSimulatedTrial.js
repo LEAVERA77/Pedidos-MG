@@ -21,16 +21,18 @@ export async function runSimulatedStagingTrial(env,{createPools=createExperiment
  let pools,runtime;let failed=false,stopped=false;const sockets=new Map(),results=[];
  try{
   pools=await createPools(cfg);
+  if(await pools.assertGatewayAuthDenied()!==true)throw Error(FAIL);
   const fixture=await pools.runtimeDb.query(`SELECT (SELECT count(*)::int FROM public.clientes WHERE id IN (1,2)) AS tenants,
    (SELECT count(*)::int FROM public.baileys_warmup_state WHERE tenant_id IN (1,2) AND warmup_forced_ready) AS ready`);
   if(fixture.rows[0]?.tenants!==2||fixture.rows[0]?.ready!==2)throw Error(FAIL);
   // El constructor ignora los parámetros de URL del coordinador y aplica la
   // configuración TLS/PLUS verificada del rol runtime en cada conexión de lease.
   class LeaseClient extends Client {constructor(){super({...cfg.runtimeConfig,application_name:'baileys_staging_simulated_lease'})}}
-  const fakeUrl=`postgresql://fixture@${cfg.runtimeConfig.host}:5432/${cfg.runtimeConfig.database}`;
+  // La URL se procesa en memoria, nunca se muestra ni se usa para fallback.
+  const leaseUrl=env.BAILEYS_STAGING_RUNTIME_DB_CONNECTION;
   const key=randomBytes(32).toString('base64');let clock=100000;
   runtime=createRuntime({db:pools.runtimeDb,guardKeyBase64:key,authKeyBase64:key,sleep:async ms=>{clock+=ms},now:()=>clock,random:()=>0,
-   managerDependencies:{acquireLease:(id,onLost)=>acquireLease(id,{onLost,requireFence:true,Client:LeaseClient,connectionString:fakeUrl}),
+   managerDependencies:{acquireLease:(id,onLost)=>acquireLease(id,{onLost,requireFence:true,Client:LeaseClient,connectionString:leaseUrl}),
     makeSocket:async({tenantId,auth})=>{const s={auth,ev:new EventEmitter(),closed:false,sent:[],ws:{close(){s.closed=true}},
       readMessages:async()=>{},sendPresenceUpdate:async()=>{},sendMessage:async(jid,msg)=>{s.sent.push({jid,msg});return {id:'simulado'}}};sockets.set(tenantId,s);return s},makeQr:async()=>''},
    extractText:m=>m.message.conversation||'',isStop:t=>t==='STOP',buildPayload:async()=>({}),

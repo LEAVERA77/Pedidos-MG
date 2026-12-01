@@ -74,6 +74,12 @@ export async function createExperimentalSeparatedPools({runtimeConfig:r,gatewayC
    },
   },
   async inspectGateway(){check();return inspectBaileysGatewayIsolation({query:(...args)=>gateway.query(...args)})},
+  async assertGatewayAuthDenied(){
+   check();
+   try{await gateway.query('SELECT 1 FROM public.baileys_tenant_auth LIMIT 1')}
+   catch(e){if(e?.code==='42501')return true;throw Error('BAILEYS_GATEWAY_NEGATIVE_TEST_FALLIDO')}
+   throw Error('BAILEYS_GATEWAY_NEGATIVE_TEST_FALLIDO');
+  },
   async close(){if(!active)return;active=false;await Promise.all([runtime.end(),gateway.end()])},
  };
 }
