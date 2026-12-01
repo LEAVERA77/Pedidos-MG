@@ -1,0 +1,94 @@
+# Evaluación de vinculación Baileys — 1 de diciembre de 2026
+
+## Resultado
+
+La vinculación multi-tenant es experimental y **no está lista para activación ni para producción**. El servidor inicializa el proveedor Baileys global heredado (`server.js` y `services/baileysWhatsapp.js`); no inicia el runtime multi-tenant configurado. El router montado en `/api/whatsapp/baileys-v2` se crea sin `enforcementReady` y responde 503. Por tanto, el código y las pruebas existentes no demuestran vinculación real por entidad.
+
+El envío heredado pasa por una verificación de tenant en dos rutas de `whatsappService.js`, pero la documentación del proyecto advierte que no es una protección atómica ni cubre todas las vías. El gateway SQL heredado sigue siendo un riesgo para el aislamiento. Activar `BAILEYS_MULTITENANT_ENABLED` bloquea rutas del gateway usadas por funciones existentes y no pone en marcha el runtime. No activar flags, escanear QR ni migrar sesiones sobre la base de esta evaluación.
+
+## Verificación realizada
+
+En ambos repositorios se ejecutó `npm ci --ignore-scripts` y `npm test -- --reporter=dot` desde `api`, con Node 20.20.2 y sin DSN de prueba configurado: **493 pruebas aprobadas y 220 omitidas**, en 88 archivos aprobados y 33 omitidos, por repositorio. La instalación advirtió que dependencias del emulador requieren Node 22; no se verificó ese emulador. Las pruebas omitidas incluyen pruebas dependientes de PostgreSQL y no deben interpretarse como aprobadas. La instalación ignoró scripts, por lo que no valida el proceso completo de instalación de producción.
+
+No se probó una cuenta WhatsApp real, QR, entrega de mensajes, Neon, despliegue, Android en dispositivo, ni se aplicaron migraciones. Los resultados no prueban el estado ni la configuración de los servicios desplegados.
+
+## Pendiente antes de una activación supervisada
+
+- Retirar o restringir de forma verificable el gateway SQL y revisar todas las rutas y privilegios que afectan el aislamiento entre entidades.
+- Integrar y probar todas las vías de entrada y salida con las guardas, la autorización y el runtime por entidad; resolver coordinación de lease/fencing, particiones y envío en vuelo.
+- Diseñar recuperación, idempotencia y reconciliación de mensajes y efectos del bot; no asumir entrega exactamente una vez.
+- Validar migración, respaldo, restauración y rollback de credenciales Signal, deteniendo versiones y réplicas antiguas.
+- Ejecutar pruebas PostgreSQL, multi-réplica y de particiones, y un ensayo controlado con WhatsApp real y entorno aislado antes de habilitar nada.
+
+Consultar `BAILEYS-MULTITENANT-AVANCE.md` para los límites detallados y el historial experimental. Esta evaluación solo añade documentación; no modifica comportamiento, configuración ni migraciones.
+
+## Avance posterior: verificación ante reemplazo de socket
+
+`baileysTenantManager.assertHeld` captura lease, socket y generación antes de
+esperar la verificación del coordinador y rechaza el resultado si alguno cambió
+antes de su retorno. Se añadieron pruebas con promesa controlada para reemplazo
+del socket con el mismo lease y para reemplazo de ambos. Esto cierra esa carrera
+puntual: no impide pérdida inmediatamente después del retorno ni protege por sí
+solo transacciones, envíos externos, STOP u otras vías. El runtime sigue sin
+montarse y el router permanece cerrado; NO activar ni conectar cuentas.
+
+Por repositorio: 15 pruebas del gestor aprobadas; suite API en Node 20.20.2,
+495 aprobadas y 220 omitidas sin DSN PostgreSQL, con scripts de instalación
+omitidos. Sin WhatsApp real, staging ni PostgreSQL en este avance. Quedan vigentes
+los bloqueos de producción anteriores.
+
+## Prototipo: ensayo transaccional para staging Neon
+
+`baileysStagingTransactionalTrial.mjs` prepara un ensayo experimental sin
+WhatsApp ni API. Exige las confirmaciones y el cotejo independiente de host/base
+de la sonda de lectura, más `BAILEYS_STAGING_WRITE_CONFIRM` igual a
+`ENSAYO_TRANSACCIONAL_BASE_DE_PRUEBA`. Host y base iguales NO demuestran
+independientemente que sea la rama correcta; verificar proyecto, rama, rol,
+permisos y datos en las consolas. Nunca usar credenciales ni datos de producción.
+
+La ejecución por `psql` >= 16 exige `verify-full`, CA del sistema y channel
+binding obligatorio, sin credenciales en argumentos/logs. Genera nombre de esquema
+aleatorio, aplica seis migraciones cuyos hashes están fijados y usa únicamente
+stubs y datos ficticios dentro de una transacción con rollback; comprueba ausencia
+del esquema al finalizar correctamente. El rol requiere CREATE en la base; otorgar
+ese privilegio tiene alcance más amplio que el ensayo, por lo que debe ser un rol
+exclusivo temporal con privilegios mínimos auditados. No ejecutarlo desde un servicio
+productivo ni modificar la configuración de producción. Ejecutar repetidamente por
+reinicios causa nuevos ensayos. Si el proceso se corta o no se puede verificar el
+rollback, el resultado es incierto y hay que inspeccionar los esquemas de prueba.
+
+Este es un ensayo de SQL parcial, no el esquema completo ni prueba de los servicios,
+las migraciones productivas, RLS, Neon real, WhatsApp o entregas. El runtime y el
+router siguen cerrados. Pruebas locales: éxito, error y colisión verificadas con
+psql/PostgreSQL 17 descartable; unitarias con llamadas simuladas. Solo la sonda
+anterior de lectura se ejecutó en Neon (psql 18 / PostgreSQL 18, 0 tablas public
+visibles). El ensayo de escritura NO se ejecutó todavía en Neon.
+
+## Recorrido integrado experimental con gateway (ensayo local)
+
+`baileysReplyGatewayIntegration.postgres.test.js` compone en una base local
+aleatoria dos sesiones por tenant, lease y fencing PostgreSQL reales, auth
+cifrada, guardia, warmup, bajas y libro de intentos. Un router administrativo
+instanciado **solo en el test** conecta el runtime inyectado a JWT/admin real;
+comprueba rechazo de JWT ausente, rol no administrador y tenant discordante,
+registro de las solicitudes y cierre del router por defecto. Se simulan socket,
+transporte y bot: el bot de ensayo intenta tanto una respuesta cruzada (se
+rechaza) como una respuesta al remitente. Se prueban dos entidades con el mismo
+ID de mensaje, deduplicación, STOP aislado, rechazo de envío tras la baja y
+continuidad de la otra entidad. `transport_returned` significa que regresó el
+transporte simulado, NO entrega en WhatsApp.
+
+También se verifica la denegación de SELECT/DELETE del rol gateway separado
+sobre tablas protegidas y el diagnóstico parcial de privilegios; las rutas HTTP
+SQL responden 503. El test ejecuta el runtime con un rol dueño privilegiado y
+el gateway mediante una conexión separada; **no demuestra que la aplicación real
+esté configurada con esa separación**. Tampoco evalúa SQL gateway habilitado,
+seguridad global de otras tablas, otras rutas owner, RLS, bot real, red, particiones,
+caídas durante una transacción o entrega, ni Neon. El router real sigue cerrado,
+el runtime no se inicia en `server.js` y la prueba no habilita producción. La
+configuración y el corte deben diseñarse y probarse por separado; no levantar el
+bloqueo ni activar flags en producción con base en este ensayo.
+
+El ensayo transaccional de migraciones parciales fue ejecutado en Neon de pruebas
+por el operador: `STAGING_ENSAYO_OK ROLLBACK_VERIFICADO`, usando la rama WIP y
+psql 18. No es prueba del recorrido anterior ni de una cuenta WhatsApp.

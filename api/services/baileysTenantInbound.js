@@ -6,8 +6,8 @@
 import { jidNormalizedUser } from '@whiskeysockets/baileys';
 import { normalizeWhatsAppRecipientForMeta } from './metaWhatsapp.js';
 
-export function createBaileysTenantInbound({manager,guardStore,queue,handleBot,buildPayload,extractText,isStop,recordStop,pauseTenant}={}){
- if(!manager || !guardStore || !queue || [manager.socketFor,manager.assertHeld,manager.stop,
+export function createBaileysTenantInbound({manager,guardStore,queue,handleBot,buildPayload,extractText,isStop,recordStop,pauseTenant,includeMessageSnapshot=false}={}){
+ if(typeof includeMessageSnapshot!=='boolean'||!manager || !guardStore || !queue || [manager.socketFor,manager.assertHeld,manager.stop,
   guardStore.recordInbound,queue.enqueue,handleBot,buildPayload,extractText,isStop,recordStop,pauseTenant].some(x=>typeof x!=='function'))
   throw Error('Dependencias de entrada Baileys incompletas');
  async function quarantine(tenantId,reason){
@@ -69,11 +69,23 @@ export function createBaileysTenantInbound({manager,guardStore,queue,handleBot,b
    if(typeof messageId!=='string'||!messageId||messageId.length>512)return {accepted:false,reason:'invalid_message'};
    const timestamp=Number(message?.messageTimestamp)*1000;
    if(!Number.isFinite(timestamp)||timestamp<=0)return {accepted:false,reason:'invalid_message'};
-   const inbound=await guardStore.recordInbound({tenantId,jid,messageId,text,messageTimestamp:timestamp});
+   const inbound=await guardStore.recordInbound({tenantId,jid,messageId,text,messageTimestamp:timestamp,...(includeMessageSnapshot?{messageSnapshot:message}:{})});
    if(!inbound?.accepted)return {accepted:false,reason:inbound?.reason||'guard_denied'};
    if(!inbound.respond)return {accepted:true,reason:'suppressed'};
    const getSocket=()=>manager.socketFor(tenantId)===socket?socket:null;
-   const enqueue=text=>queue.enqueue({tenantId,jid,text,getSocket,messageKey:message.key,automatic:true});
+   // Orden asignado dentro del evento, nunca por el mensaje entrante ni por HTTP.
+   // El máximo limita respuestas accidentales; no reintenta huecos ni reinicia el bot.
+   let nextResponseIndex=0,previousReply=Promise.resolve({ok:true});
+   const enqueue=text=>{
+    if(nextResponseIndex>=8)return Promise.resolve({ok:false,error:'response_limit'});
+    const responseIndex=nextResponseIndex++;
+    // No enviar una respuesta posterior si una anterior falló o quedó incierta.
+    const result=previousReply.then(prior=>prior?.ok
+     ? queue.enqueue({tenantId,jid,text,getSocket,messageKey:message.key,responseIndex,inboundAt:timestamp,automatic:true})
+     : {ok:false,error:'prior_response_unresolved'}).catch(()=>({ok:false,error:'prior_response_unresolved'}));
+    previousReply=result;
+    return result;
+   };
    if(inbound.storm){
     const result=await enqueue('Recibimos tu mensaje. Estamos atendiendo muchas consultas; intentá de nuevo más tarde.');
     return {accepted:true,reason:'storm',result};

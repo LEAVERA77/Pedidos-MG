@@ -366,3 +366,251 @@ Validación ampliada por repositorio: suite API con PostgreSQL local descartable
 tres bases locales dedicadas y aprobaron (una prueba permanece omitida). Se
 corrió Chromium local con dos pestañas tres veces por repo. Esto no sustituye
 las pruebas y revisiones de producción indicadas arriba.
+
+
+## Libro obligatorio en la composición configurada experimental
+
+El factory `createBaileysTenantConfiguredRuntime` ahora crea e inyecta el
+libro durable, siempre con fencing. Si falta la clave HMAC válida, no crea el
+motor; si la tabla falta o la reserva falla, la cola no transmite. Esto sigue
+siendo un factory no iniciado en server.js: NO protege el socket legacy ni
+habilita el modo multitenant. La migración del libro no se ha aplicado en remoto.
+
+La política es deliberadamente conservadora: un único intento por evento, no
+exactly-once. Puede bloquear múltiples respuestas válidas y perder una respuesta
+si la reserva se registró antes de una caída. No borrar reservas, rotar claves o
+restaurar tablas desfasadas sin procedimiento: comprometería la deduplicación.
+Faltan UX y reconciliación auditada de resultados inciertos, retención, respaldo,
+pruebas reales del bot y de varias réplicas, mitigación del gateway SQL y una
+transición de sesión legacy supervisada. No vincular un número ni activar flags.
+
+
+### Respuestas múltiples ordinales (experimental)
+
+En lugar de un único intento para todo el evento, el puente asigna hasta ocho
+ordinales correlativos al pedir una respuesta válida al remitente; se serializan
+y una falla, incluido resultado incierto, impide respuestas posteriores. El
+libro reclama (tenant, remitente canónico, ID de evento, ordinal); el ordinal
+cero conserva el digest anterior v1 y los posteriores usan otro dominio HMAC.
+No se acepta el ordinal desde WhatsApp o HTTP. Se probó con eventos y sockets
+simulados y PostgreSQL local, nunca con el bot completo ni WhatsApp real.
+
+Esta mejora NO termina el problema: la secuencia y contenido no son una outbox
+durable, el límite de ocho aún no se verificó contra todos los flujos, y un
+proceso caído puede perder respuestas. `recordInbound` puede bloquear una nueva
+ejecución del evento aunque el bot no haya concluido; un orden distinto en una
+reproducción no equivale a la misma operación. Aún hay tareas del bot en segundo
+plano y efectos de BD que no son atómicos con la salida, sin recuperación ni
+auditoría operacional de intentos inciertos. Un fallo previo puede dejar una
+conversación parcialmente respondida. Nunca reintentar en automático ni activar
+esto hasta diseñar y probar recuperación y comportamiento completo del bot.
+La conexión, STOP, gateway y aislamientos anteriores siguen pendientes.
+
+
+### Diagnóstico agregado e identidad estricta en panel experimental
+
+Se agregó `GET /delivery-summary` al router experimental de administración;
+el montaje real continúa incondicionalmente bloqueado. En el montaje de prueba,
+requiere Bearer firmado con usuario y tenant explícitos, coincidencia con cuenta
+activa, administrador y cliente activo revalidados en la misma transacción. No
+usa businessContextMiddleware, que podía sembrar el selector legacy global.
+Rechaza parámetros, limita la consulta a dos segundos y cuenta solo filas del
+tenant; no devuelve HMAC, teléfonos, contenidos, IDs ni permite reenviar o borrar.
+Sin libro devuelve 503. Requiere usuarios/cliente válidos al momento de consultar
+y podrían rechazarse sesiones antiguas sin tenant explícito. El mismo requisito
+estricto se aplica a las otras acciones del router experimental.
+
+Los conteos `claimed` y `claimed_older_5m` NO distinguen reserva previa al envío,
+envío incierto, proceso vivo o fallo deliberado posterior a la reserva.
+`transport_returned` no demuestra entrega. Los cinco minutos son un umbral de
+diagnóstico, no prueba de caída. El registro contiene HMAC no reversible y no
+permite identificar ni recuperar mensajes: aún faltan outbox y procedimiento
+de revisión, respaldo, retención y manejo sin duplicación; nunca borrar o
+reintentar automáticamente. El resumen puede fallar por timeout si el libro
+crece; no se ha hecho medición ni índice adicional. El gateway owner, permisos
+y clientes viejos pueden alterar el registro y saltar estos controles.
+
+Pruebas JWT y HTTP reales contra dos tenants ficticios en PG descartable,
+rechazo de JWT sin tenant, cambio de rol/tenant y consulta cruzada, ausencia de
+tabla y router real cerrado. No hay Neon, tráfico WhatsApp ni despliegue remoto.
+
+
+## Diario cifrado experimental para recuperación (sin conectar)
+
+Se agregó `baileysResponseOutbox.js` y migración
+`baileys_tenant_response_outbox.sql`, solo para ensayos locales. El servicio
+recibe una transacción y fencing explícitos; no se integra al bot, a la cola, al
+router, ni arranca en servidor. Guarda teléfono, texto, ID del evento y tiempo
+en payload AES-256-GCM con AAD de entidad e identificador; deriva subclaves por
+HKDF para cifrar y HMAC. El identificador se calcula por entidad, remitente
+canónico, evento y ordinal; repetición del mismo contenido es idempotente y
+contenido distinto se rechaza. No guarda esos campos sensibles en texto claro,
+pero timestamps, estado y volumen son visibles y la aplicación/clave sí los lee.
+
+`prepared` representa preparación en este componente, `attempt_started` es
+un intento que ya no se permite iniciar otra vez, y `transport_returned` solo
+indica retorno del transporte. La transición de inicio confirma antes de devolver
+un token aleatorio de intento y el contenido; solo ese token y una generación
+válida pueden marcar retorno. Un reinicio pierde el token en memoria y conserva
+el estado incierto, sin reenvío automático. No hay método de borrado/reversión
+o resolución administrativa ni workers. Un `prepared` **no autoriza enviar**:
+hay que revalidar STOP, ventana, identidad, orden, consentimiento y socket;
+hasta integrar atómicamente el camino completo tampoco demuestra ausencia de
+un envío por versiones anteriores u otras vías. El contenido cifrado no es un
+respaldo, ni protege de owner que borra/restaura o edita estado, o de un proceso
+con la clave. Puede quedar con clave errónea/cifrado corrupto; falla cerrado.
+
+Pendiente: decidir integración entre outbox, libro previo y deduplicación de
+entrada sin doble escritura, protección de efectos del bot, recuperación y
+paginación supervisadas, gestión y rotación de claves, retención, backups,
+privacidad, monitorización, migración de sesión, roles y gateway, y pruebas del
+bot entero con caída de proceso y transporte real controlado. No basta un
+conjunto de tests simulados ni se garantiza exactamente una entrega. Nunca
+ejecutar la migración en producción ni activar flags por este avance.
+
+
+### Conexión de outbox al runtime inyectable (no al servidor)
+
+La composición `createBaileysTenantRuntime` permite inyectar opcionalmente una
+outbox cifrada en vez del libro anterior; exige fencing y rechaza combinar ambos
+para no hacer dos registros contradictorios. El runtime configurado que se
+preparó antes sigue usando el libro anterior y tampoco se inicia desde servidor.
+El puente entrega timestamp del evento, y la cola prepara el texto cifrado,
+verifica permisos, registra inicio de intento y vuelve a verificar STOP, ventana,
+lease y socket antes de llamar al transporte. Si ya existe la respuesta, se
+bloquea incluso si está `prepared`; no hay recuperación automática. Si el
+transporte retorna, marca el registro; si falla después del inicio, queda
+inconcluso. Tests con PG y socket simulado cubren retorno, negativa antes del
+intento, STOP posterior, fallo de BD, error incierto, reinicio simulado y replay.
+
+Limitaciones críticas: `prepared` se crea cuando el trabajo llega a la cabeza
+de la cola, no en el momento de aceptar la entrada; una caída previa lo pierde.
+La deduplicación de entrada, estados del bot, generación de texto y outbox no
+comparten transacción: repetir el bot puede duplicar otros efectos o producir
+otro contenido. El runtime no arranca recuperación de respuestas ni proporciona
+procedimiento o interfaz de revisión. Un estado incierto no identifica entrega
+y un rechazo después de `attempt_started` puede ser falso positivo de intento.
+La reserva de cuota y outbox tampoco son atómicas; puede consumirse una cuota
+sin enviar. STOP o cambio de lease después de la última verificación no son
+atómicos con la red; no se garantiza exactamente una entrega. Persisten todos
+los bloqueos de seguridad del gateway owner, legacy y gestión de claves/retención.
+El resultado NO autoriza activar flags, migraciones ni vincular WhatsApp.
+
+
+### Preparación temprana en la cola inyectable
+
+La cola experimental empieza a guardar la respuesta cifrada en cuanto admite
+el trabajo, sin esperar a que termine el envío anterior; solo los envíos
+continúan serializados por entidad. Se comprueba el lease y socket antes de
+preparar; un fallo o límite de capacidad falla cerrado y no envía. La operación
+y la key se copian al entrar para evitar cambios mientras esperan. PostgreSQL
+local ensayó dos respuestas: la segunda quedó `prepared` mientras la primera
+estaba bloqueada y se preservó el orden al enviar con socket simulado.
+
+Esto reduce, no elimina, la ventana de pérdida. La escritura es asíncrona y una
+caída antes del commit la pierde; deduplicación de entrada y lógica del bot
+siguen separadas. La segunda respuesta al MISMO evento puede no ser encolada
+hasta concluir la primera, y la cola llena no la prepara. No hay recuperación
+manual ni automática, ni atómico con cuota o efectos de negocio; no demuestra
+entrega. Sigue sin integrarse al runtime configurado ni habilitarse en servidor.
+
+
+### Pausa separada de legacy preparada para transición, no activada
+
+`BAILEYS_LEGACY_SUSPENDED=true` bloquea los puntos existentes de inicio y envío
+Baileys global, QR, reset y consola global; por defecto queda desactivado y no
+cambia el proveedor o la sesión. Es independiente de BAILEYS_MULTITENANT_ENABLED
+y SQL_GATEWAY_DISABLED, por lo que no desactiva el gateway SQL por sí solo.
+La lógica normal permanece si ambas flags están apagadas. Tests con socket/DB
+simulados verifican que si la pausa está presente ANTES del arranque no carga
+credenciales ni inicia socket y bloquea consola, envío y reset. No se cambió
+la configuración de Render y no debe activarse sin un plan supervisado.
+
+NO es un corte transaccional: no cierra automáticamente sockets de procesos
+existentes, no drena trabajo en vuelo, no detiene procesos viejos sin esta
+versión ni revoca envíos ya iniciados. `creds.update` podría seguir actuando en
+un socket anterior; no se garantiza registro STOP durante la pausa. El corte
+requiere detener y comprobar todas las réplicas antiguas y el tráfico, respaldo
+y monitoreo; pausar también interrumpe WhatsApp. No implica que multitenant esté
+listo ni permite migrar sesión automáticamente. Un rollback que vuelva a iniciar
+credenciales antiguas requiere revisión por obsolescencia del estado Signal.
+
+### Diario cifrado entrante: ensayo local, no recuperación
+
+La composición inyectable `createBaileysTenantRuntime` acepta opcionalmente un
+`inboundJournal` y requiere fencing y outbox para usarlo. No se instala en el
+runtime configurado ni en `server.js`; la migración es experimental y no se
+aplicó remotamente. Para una entrada ordinaria admitida, convierte una copia
+protobuf de `WebMessageInfo` a bytes, limita el tamaño a 1 MiB y la cifra con
+AES-256-GCM; el identificador es HMAC por tenant/JID/ID, y el tenant e ID quedan
+incluidos como datos autenticados. La deduplicación/guardia y la inserción se
+confirman o revierten juntas en la misma transacción fenced; si falta la tabla,
+falla la inserción o se encuentra un diario previo, el bot no se llama. Una
+entrada denegada revierte también las escrituras parciales de la guardia. El
+preflight parcial incorpora la tabla nueva, sin que ello certifique aislamiento.
+
+Las pruebas locales en bases descartables y sockets simulados cubren duplicados
+concurrentes, rollback después del INSERT, ausencia de tabla, aislamiento de
+consultas, generación reemplazada, manipulación del tag de autenticación, clave errónea,
+tamaño y muestras de texto/ubicación/metadatos de imagen. STOP conserva su vía
+propia y no depende de la captura: NO es un diario integral de todos los eventos.
+El protobuf puede descartar campos no reconocidos; se probaron solo algunos tipos
+con la versión instalada. Las fotos/documentos remotos no se descargan ni se
+conservan como archivos, y sus referencias pueden vencer. Tampoco se guardan
+mensajes rechazados, LID sin resolver, grupos ni eventos no admitidos. El tamaño
+se comprueba después de serializar, no protege contra un objeto fuente gigantesco.
+
+La entrada se confirma ANTES de llamar al bot, no junto con él: caída o fallo
+posterior puede dejar la entrada deduplicada sin respuesta o con efectos parciales.
+Un ensayo con efecto de negocio ficticio y error posterior demuestra que el
+registro no revierte ese efecto y que el duplicado no reinicia el bot. No hay
+estado de finalización ni recuperación manual/automática, punto de reanudación,
+correspondencia transaccional con outbox, ni atomicidad de efectos del bot. `list`
+solo devuelve los primeros 50 sin paginación, `inspect` es una función interna
+sin autorización HTTP ni auditoría operativa y no es una interfaz de recuperación.
+No usar estos métodos para reejecutar, enviar ni borrar mensajes.
+
+El fencing verifica la generación bajo lock, NO la existencia actual del lease:
+una prueba local muestra que un token de lease liberado sigue aceptándose hasta
+que otro dueño incrementa la generación. El runtime verifica lease y socket antes,
+pero existe una ventana de carrera entre esa comprobación y la transacción; esto
+no protege por sí solo contra pérdida de conexión antes de un nuevo dueño. Falta
+resolver esa coordinación para un corte o recuperación seguros. También faltan
+retención, rotación y custodia de claves, backups y análisis de capacidad; la
+pérdida de clave vuelve ilegibles los registros y cambiarla afecta la identidad
+HMAC. Un owner o gateway SQL amplio puede borrar o alterar datos; cifrado no es
+backup ni protección frente a quien posee la clave. Mantener desactivado y no
+escanear QR ni migrar o modificar producción por este ensayo.
+
+### Ensayo: transacciones en la sesión propietaria del lease
+
+`baileysOwnedTransactionLease.js` es un prototipo separado, NO utilizado por
+el gestor, runtime, auth, migración ni servidor. Mantiene el advisory lock de
+cada tenant y ejecuta sus transacciones SQL serializadas en ESA misma conexión
+PostgreSQL, sin pool transaccional. Verifica generación y lock, y bloquea nuevas
+operaciones al iniciarse la liberación. Un callback interno que sigue abierto
+cuando se solicita release se revierte si todavía no comenzó COMMIT. Se probó
+contra la guardia y diario reales usando una composición local de ensayo: ambos
+se confirmaron o revirtieron juntos en esa sesión; NO es integración al runtime.
+
+El ensayo terminó realmente el backend PG local durante una transacción con
+INSERT, antes de COMMIT: PostgreSQL revirtió la escritura, se informó la pérdida
+y el dueño siguiente obtuvo nueva generación. Se ensayaron simultaneidad,
+liberación, pérdida del lock, errores SQL y sesiones independientes por tenant.
+Esto aborda la brecha solo para las operaciones SQL que eventualmente se
+trasladen correctamente a esa misma sesión. El código actual del runtime sigue
+usando el fencing anterior y conserva la carrera descrita arriba.
+
+Límites: si COMMIT ya se ejecutó, release no lo deshace; se demostró además que
+una respuesta perdida después de COMMIT puede reportar error aunque sí confirmó.
+No reintentar ni deducir rollback a partir de ese error sin reconciliación. No
+protege llamadas de red, acciones del bot fuera de esta transacción, STOP, otras
+rutas/conexiones, SQL libre con owner ni entrega de WhatsApp. La conexión directa
+y su TLS, identidad y permisos requieren verificación real: filtrar el nombre
+`-pooler` no garantiza que la ruta no tenga un proxy transaccional. Conexión por
+tenant, esperas y bloqueos requieren estudio de capacidad, timeouts y shutdown;
+release espera a que el callback termine y puede quedar bloqueado indefinidamente.
+Los callbacks deben ser código interno confiable, sin SQL de usuario, sin cambiar
+control transaccional o advisory locks, sin transacciones anidadas, y deben esperar
+cada consulta. El prototipo no es una frontera frente a código o roles maliciosos.
+Ningún cambio en producción, activación ni QR se autoriza con esta prueba.
