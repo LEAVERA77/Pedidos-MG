@@ -1,6 +1,6 @@
 /** Bajas y cuarentena durables; la reactivación requiere validación externa de administrador. */
 import {createHmac} from 'node:crypto';
-import {rawQuery,withTransaction} from '../db/neon.js';
+import {rawQuery,withTransaction} from '../db/baileysLegacyDbLazy.js';
 
 function validTenant(t){if(!Number.isSafeInteger(t)||t<1||t>2147483647)throw Error('Tenant inválido');}
 export function canonicalBaileysPhone(jid){

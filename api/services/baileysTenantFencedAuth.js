@@ -1,5 +1,5 @@
 /** Adaptador experimental: asegura que cada escritura del estado use el fencing PG. */
-import {withTransaction} from '../db/neon.js';
+import {withTransaction} from '../db/baileysLegacyDbLazy.js';
 import {usePostgresTenantAuthState} from './baileysTenantAuthPostgres.js';
 import {validateBaileysFence,withBaileysTenantFence} from './baileysTenantFence.js';
 export async function useFencedPostgresTenantAuthState(tenantId,{fence,assertOwnership,transaction=withTransaction,...options}={}){

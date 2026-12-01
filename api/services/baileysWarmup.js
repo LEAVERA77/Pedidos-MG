@@ -1,5 +1,5 @@
 /** Límite gradual para respuestas reales. No inicia mensajes ni genera diálogos. */
-import {withTransaction} from '../db/neon.js';
+import {withTransaction} from '../db/baileysLegacyDbLazy.js';
 export const WARMUP_DAILY_CAPS=Object.freeze([5,7,10,15,20,25,30,40,45,50,55,60,70,80]);
 const zone='America/Argentina/Buenos_Aires';
 const dateFmt=new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'});

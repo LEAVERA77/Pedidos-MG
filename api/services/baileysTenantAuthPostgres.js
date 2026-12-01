@@ -1,7 +1,7 @@
 /** Almacenamiento de credenciales Baileys por tenant. Borrador aún no integrado. */
 import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from 'node:crypto';
 import { BufferJSON, initAuthCreds, proto } from '@whiskeysockets/baileys';
-import { rawQuery, withTransaction } from '../db/neon.js';
+import { rawQuery, withTransaction } from '../db/baileysLegacyDbLazy.js';
 
 function tenantId(value) {
   if (!Number.isSafeInteger(value) || value < 1 || value > 2147483647) throw new Error('Tenant de Baileys inválido');

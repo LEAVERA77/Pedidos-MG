@@ -1,6 +1,6 @@
 /** Contactos de confianza hashados por tenant. No autoriza envíos por sí solo. */
 import {createHmac} from 'node:crypto';
-import {rawQuery,withTransaction} from '../db/neon.js';
+import {rawQuery,withTransaction} from '../db/baileysLegacyDbLazy.js';
 import {canonicalBaileysPhone} from './baileysTenantSafety.js';
 function validTenant(id){if(!Number.isSafeInteger(id)||id<1||id>2147483647)throw Error('Tenant inválido');}
 export function createBaileysTrustedContacts({keyBase64=process.env.BAILEYS_GUARD_HASH_KEY,query=rawQuery,transaction=withTransaction}={}){

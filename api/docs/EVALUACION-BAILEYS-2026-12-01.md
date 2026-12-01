@@ -183,3 +183,43 @@ globales; el gateway SQL real no está conectado a este módulo. SCRAM-PLUS usa
 hooks privados de pg y debe auditarse antes de uso operativo. No habilitar flags,
 conectar WhatsApp ni tratar esta prueba como aislamiento integral o autorización
 de producción.
+
+## Dependencia global al importar: trabajo local pendiente de publicación
+
+Se detectó que varios módulos importaban `db/neon.js` al cargar el runtime
+experimental, inicializando la configuración/pool global incluso cuando se
+inyectaban adaptadores. Se probó un adaptador de compatibilidad de carga diferida:
+solo invoca el pool heredado al ejecutar explícitamente el fallback. La política
+del runtime recibe además la transacción inyectada. Esto NO elimina los fallbacks
+heredados ni demuestra que todas las rutas estén aisladas; requiere revisión.
+
+En PostgreSQL 17 local, con DB_CONNECTION y DATABASE_URL ausentes y sin mock de
+neon.js, el ensayo de pools y runtime de dos tenants con sockets y bot simulados
+pasó 3/3, con TLS y SCRAM-PLUS. Las pruebas existentes de API pasaron 516, con 233
+omitidas. El servidor, certificados y roles locales se eliminaron o detuvieron.
+No se ejecutó en Neon ni se conectó WhatsApp. El ejecutor remoto está bloqueado
+intencionalmente hasta probar su preparación de fixtures y limpieza segura y
+verificar permisos reales. No publicado ni autorizado para producción.
+
+El borrador del ejecutor simulado se probó localmente con PostgreSQL 17 TLS y
+SCRAM-PLUS, sin configuración ni mock del pool global: respuestas simuladas de
+dos entidades, cierre de sockets falsos, pools y liberación de advisory locks;
+la integración verificó ausencia de sesiones de los roles de prueba tras cierre.
+Pruebas locales 3/3. Sigue bloqueado el script remoto: varias migraciones
+especifican expresamente uso solo local y no deben aplicarse directamente a Neon.
+Se necesita diseño y revisión de un fixture específico de staging y su limpieza,
+además de roles y destino independientes. No se probó aislamiento del gateway
+HTTP real, el bot real, conexión de WhatsApp ni la preparación en Neon.
+
+Se añadió un fixture sintético independiente, deliberadamente bloqueado a una
+base descartable local vacía y con tablas marcadoras para funcionalidades no
+probadas. NO es migración productiva ni se puede usar en Neon tal como está.
+En el test local TLS/SCRAM-PLUS pasaron 4/4, incluida denegación al reejecutar
+sobre objetos existentes, respuestas simuladas por dos entidades y liberación
+local de locks/sesiones. Outbox, journal, auditoría y RLS no se validan con este
+fixture. Falta diseño y revisión del provisionamiento y limpieza remotos.
+
+Revisión adicional local: el ensayo espera que ambos arranques se resuelvan antes
+que la limpieza aun si uno falla; prueba mock incluida. El fixture rechaza bases
+con nombres incorrectos o con objetos previos; PostgreSQL local 5/5 pruebas y
+unitarias enfocadas 12/12. No se habilitó ejecución remota.

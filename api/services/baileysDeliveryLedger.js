@@ -1,6 +1,6 @@
 /** Libro experimental de un intento por mensaje entrante; no promete entrega. */
 import {createHmac} from 'node:crypto';
-import {withTransaction} from '../db/neon.js';
+import {withTransaction} from '../db/baileysLegacyDbLazy.js';
 import {canonicalBaileysPhone} from './baileysTenantSafety.js';
 export function createBaileysDeliveryLedger({keyBase64=process.env.BAILEYS_GUARD_HASH_KEY,transaction=withTransaction}={}){
  if(typeof keyBase64!=='string'||!/^[A-Za-z0-9+/]{43}=$/.test(keyBase64)||Buffer.from(keyBase64,'base64').toString('base64')!==keyBase64||typeof transaction!=='function')

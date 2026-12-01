@@ -3,7 +3,7 @@
  * Ambos límites se confirman juntos; ante cualquier rechazo o error se revierten.
  * La confianza es resuelta por el servidor, jamás por parámetros del cliente.
  */
-import {withTransaction} from '../db/neon.js';
+import {withTransaction} from '../db/baileysLegacyDbLazy.js';
 import {reserveWarmupAttempt,checkWarmupBeforeSend} from './baileysWarmup.js';
 
 export function createBaileysPolicy({guard,safety,resolveTrusted,transaction=withTransaction,transactionForTenant=null,warmup=reserveWarmupAttempt}={}) {

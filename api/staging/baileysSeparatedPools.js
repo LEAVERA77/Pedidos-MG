@@ -31,11 +31,13 @@ export function stagingSeparatedConfigs(env){
 /** Solo ejecutar en prueba aislada, sin usuario/SQL externo. */
 export async function createExperimentalSeparatedPools({runtimeConfig:r,gatewayConfig:g,Pool=pg.Pool}={}){
  if(!valid(r)||!valid(g)||r.host!==g.host||r.port!==g.port||r.database!==g.database||r.user===g.user||typeof Pool!=='function')throw Error(BLOCK);
- const runtime=new Pool(poolOptions(r,'baileys_staging_runtime')),gateway=new Pool(poolOptions(g,'baileys_staging_gateway'));
- // Errores idle no exponen credenciales ni deben tumbar el proceso de ensayo.
- runtime.on('error',()=>{});gateway.on('error',()=>{});
- let active=false,rc,gc;
+ let runtime,gateway,active=false,rc,gc;
  try{
+  runtime=new Pool(poolOptions(r,'baileys_staging_runtime'));
+  // Registrar el listener antes de construir el segundo pool.
+  runtime.on('error',()=>{});
+  gateway=new Pool(poolOptions(g,'baileys_staging_gateway'));
+  gateway.on('error',()=>{});
   rc=await runtime.connect();gc=await gateway.connect();
   const identity=async client=>(await client.query(`SELECT current_user::text AS role,session_user::text AS session_role,current_database()::text AS database,
    r.rolsuper,r.rolcreaterole,r.rolcreatedb,r.rolreplication,r.rolbypassrls,
@@ -55,7 +57,8 @@ export async function createExperimentalSeparatedPools({runtimeConfig:r,gatewayC
   if(!report.passed)throw Error(FAIL);
   active=true;
  }catch{
-  rc?.release();gc?.release();await Promise.allSettled([runtime.end(),gateway.end()]);throw Error(FAIL);
+  try{rc?.release()}catch{}try{gc?.release()}catch{}
+  await Promise.allSettled([runtime,gateway].filter(Boolean).map(p=>Promise.resolve().then(()=>p.end())));throw Error(FAIL);
  }
  rc.release();gc.release();
  const check=()=>{if(!active)throw Error('BAILEYS_POOLS_CERRADOS')};

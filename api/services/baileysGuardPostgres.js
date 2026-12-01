@@ -1,6 +1,6 @@
 /** Estado durable de la ventana de respuesta y cuotas, aún sin integrar al flujo. */
 import {createHmac,randomInt} from 'node:crypto';
-import {rawQuery,withTransaction} from '../db/neon.js';
+import {rawQuery,withTransaction} from '../db/baileysLegacyDbLazy.js';
 function validTenant(t){if(!Number.isSafeInteger(t)||t<1||t>2147483647)throw Error('Tenant inválido');}
 function validJid(j){if(typeof j!=='string'||!/^\d{8,22}@(s\.whatsapp\.net|lid)$/.test(j))throw Error('JID privado inválido');}
 export function createBaileysGuardPostgres({keyBase64=process.env.BAILEYS_GUARD_HASH_KEY,query=rawQuery,transaction=withTransaction,perMinute=12,perHour=120,enforceSpacing=false,nextGapMs=()=>randomInt(2500,5501)}={}){

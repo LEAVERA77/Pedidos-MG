@@ -8,7 +8,7 @@ import {createBaileysGuard} from './baileysGuard.js';
 import {createBaileysPolicy} from './baileysPolicy.js';
 import {createBaileysTenantInbound} from './baileysTenantInbound.js';
 import {withBaileysTenantFence} from './baileysTenantFence.js';
-import {withTransaction} from '../db/neon.js';
+import {withTransaction} from '../db/baileysLegacyDbLazy.js';
 
 export function createBaileysTenantRuntime({managerDependencies,guardStore,safety,resolveTrusted,buildPayload,
  extractText,isStop,handleBot,sleep,now,random,fencePolicyTransactions=false,deliveryLedger=null,responseOutbox=null,inboundJournal=null,transaction=withTransaction}={}){
@@ -25,7 +25,7 @@ export function createBaileysTenantRuntime({managerDependencies,guardStore,safet
  const transactionForTenant=fencePolicyTransactions
   ? (tenantId,work)=>withBaileysTenantFence({fence:manager.fenceFor(tenantId),transaction,work})
   : null;
- const policy=createBaileysPolicy({guard:guardStore,safety,resolveTrusted,transactionForTenant});
+ const policy=createBaileysPolicy({guard:guardStore,safety,resolveTrusted,transaction,transactionForTenant});
  const queue=createBaileysGuard({
   isReplyWindowOpen:args=>guardStore.isReplyWindowOpen(args),
   checkAndReserve:args=>policy.checkAndReserve(args),

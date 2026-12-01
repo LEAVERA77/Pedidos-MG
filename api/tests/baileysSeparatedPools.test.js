@@ -32,6 +32,12 @@ describe('pools separados experimentales',()=>{
   await expect(create({...c,Pool})).rejects.toThrow('BAILEYS_POOLS_NO_VERIFICADOS');
   expect(pools).toHaveLength(2);for(const p of pools){expect(p.end).toHaveBeenCalledOnce();expect(p.release).toHaveBeenCalledOnce()}
  });
+ it('cierra el primer pool y oculta el error si el constructor del segundo falla',async()=>{
+  const {Pool:Base,pools}=fakePools();let n=0;
+  class Pool extends Base{constructor(opts){if(++n===2)throw Error('credencial sensible');super(opts)}}
+  await expect(create({...stagingSeparatedConfigs(env()),Pool})).rejects.toThrow('BAILEYS_POOLS_NO_VERIFICADOS');
+  expect(pools).toHaveLength(1);expect(pools[0].end).toHaveBeenCalledOnce();
+ });
  it('conecta ambos pools con cliente PLUS y bloquea operaciones después de cerrar',async()=>{
   const {Pool,pools}=fakePools(),db=await create({...stagingSeparatedConfigs(env()),Pool});
   for(const p of pools)expect(p.opts).toMatchObject({Client:ExperimentalChannelBindingClient,enableChannelBinding:true,ssl:{rejectUnauthorized:true}});
